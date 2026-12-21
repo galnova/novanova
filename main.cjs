@@ -1,27 +1,31 @@
-const { app, BrowserWindow, ipcMain, dialog } = require("electron");
+const { app, BrowserWindow, ipcMain } = require("electron");
 const path = require("path");
 const { spawn } = require("child_process");
 const readline = require("readline");
 const fs = require("fs");
 const dotenv = require("dotenv");
+const {
+  safePsString,
+  buildTtsSegments,
+  parseTiktokCookies,
+  createShareSpamCheck,
+  createBlocklist,
+  giftSoundKey,
+  giftPhrase,
+  retryDelayMs,
+} = require("./helpers.cjs");
 
+// Project .env for development; the installed app reads .env from its
+// user-data folder (%APPDATA%\NovaNova), since secrets are never bundled.
+// dotenv never overwrites a value already set, so the first file wins.
 dotenv.config({ path: path.join(__dirname, ".env") });
+dotenv.config({ path: path.join(app.getPath("userData"), ".env") });
 process.env["ELECTRON_DISABLE_SECURITY_WARNINGS"] = "true";
 
 let TTS_VOICE = "Microsoft Zira Desktop";
 let speechQueue = [];
 let isSpeaking = false;
 let isMuted = false;
-
-let tiktokConnection = null;
-
-function safePsString(str = "") {
-  return String(str)
-    .replace(/[^\x20-\x7E]/g, " ")
-    .replace(/'/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-}
 
 // Long-running PowerShell process that speaks one request per line of
 // stdin and prints "DONE" after each. Spawning a fresh PowerShell per
@@ -71,6 +75,9 @@ function startTtsProcess() {
     }
   });
   proc.stderr.on("data", () => {});
+  // A write that lands just as PowerShell exits fails with EPIPE; without a
+  // listener that error would crash the app. The exit handler cleans up.
+  proc.stdin.on("error", () => {});
   proc.on("exit", () => {
     if (ttsProcess === proc) ttsProcess = null;
     const pending = ttsDoneQueue;
@@ -86,23 +93,6 @@ function startTtsProcess() {
 function getTtsProcess() {
   if (!ttsProcess) ttsProcess = startTtsProcess();
   return ttsProcess;
-}
-
-// "live" is a heteronym: System.Speech's default guess pronounces it to
-// rhyme with "give" (the verb). We always want the broadcast sense, to
-// rhyme with "strive" (like "Saturday Night Live"), so force it with an
-// explicit IPA pronunciation instead of letting the engine's heuristics
-// decide per-sentence. AppendTextWithPronunciation requires true IPA
-// characters with no separators (e.g. "ɪ", not ascii "I" or "ih1").
-const LIVE_PRONUNCIATION = "laɪv";
-
-function buildTtsSegments(text) {
-  return text
-    .split(/\b(live)\b/i)
-    .filter((part) => part.length > 0)
-    .map((part) =>
-      /^live$/i.test(part) ? { t: part, p: LIVE_PRONUNCIATION } : { t: part }
-    );
 }
 
 function speak(text) {
@@ -146,107 +136,74 @@ function enqueueSpeech(text) {
   processQueue();
 }
 
-async function connectTiktok(win, username) {
-  disconnectTiktok(win, false);
-  speechQueue = [];
-  isSpeaking = false;
+const nameOf = (data) => data.nickname || data.uniqueId || "viewer";
 
-  try {
-    const { WebcastPushConnection } = await import("tiktok-live-connector/legacy");
+let blocklist = createBlocklist();
 
-    const cookieStr = (process.env.TIKTOK_COOKIES || "").replace(/^"|"$/g, "");
-    let sessionId = "";
-    let ttTargetIdc = "";
-    for (const pair of cookieStr.split(";")) {
-      const eqIdx = pair.indexOf("=");
-      if (eqIdx < 0) continue;
-      const name = pair.slice(0, eqIdx).trim();
-      const value = pair.slice(eqIdx + 1).trim();
-      if (name === "sessionid") sessionId = value;
-      if (name === "tt-target-idc") ttTargetIdc = value;
-    }
+// Name to say aloud for a viewer, or null when nothing about them may be
+// spoken (blocked user). A name containing a blocked word becomes "someone".
+function spokenNameFor(data) {
+  if (blocklist.isBlockedUser(data)) return null;
+  const name = safePsString(nameOf(data)) || data.uniqueId || "someone";
+  return blocklist.hasBlockedWord(name) ? "someone" : name;
+}
 
-    const connection = new WebcastPushConnection(username, {
-      authenticateWs: true,
-      signApiKey: process.env.EULER_API_KEY || undefined,
-      session: {
-        cookie: {
-          type: "cookie",
-          value: { sessionId, ttTargetIdc },
-        },
-      },
-    });
+function sendTo(win, channel, payload) {
+  if (!win.isDestroyed()) win.webContents.send(channel, payload);
+}
 
-    tiktokConnection = connection;
+// Viewers drop these compliment call-outs a lot; answer with a
+// follow nudge instead of reading the raw slang back out loud.
+const COMPLIMENT_REGEX = /\bg+y+a+t+\b|\bcakes?\b|\bo+u*\s*shi+\b/i;
 
-    const seenMsgIds = new Set();
-    function seen(data) {
-      const id = String(data.msgId || "");
-      if (!id) return false;
-      if (seenMsgIds.has(id)) return true;
-      seenMsgIds.add(id);
-      if (seenMsgIds.size > 3000) seenMsgIds.delete(seenMsgIds.values().next().value);
-      return false;
-    }
+// Registers the TikTok event handlers on a connection. Called once per
+// session and reused across reconnects, so the dedupe and share-spam state
+// survive TikTok replaying recent messages after a reconnect.
+function createEventHandlers(win, username) {
+  const send = (type, fields) => sendTo(win, "tiktok-event", { type, ...fields });
+  const complimentReply = `Please follow ${username} and thanks for the compliments.`;
 
-    const SHARE_SPAM_THRESHOLD = 5;
-    const SHARE_STREAK_RESET_MS = 60000;
-    const shareStreaks = new Map();
-    function isShareSpam(userKey) {
-      const now = Date.now();
-      const streak = shareStreaks.get(userKey) || { count: 0, last: 0 };
-      if (now - streak.last > SHARE_STREAK_RESET_MS) streak.count = 0;
-      streak.count += 1;
-      streak.last = now;
-      shareStreaks.set(userKey, streak);
-      if (shareStreaks.size > 3000) shareStreaks.delete(shareStreaks.keys().next().value);
-      return streak.count > SHARE_SPAM_THRESHOLD;
-    }
+  const seenMsgIds = new Set();
+  function seen(data) {
+    const id = String(data.msgId || "");
+    if (!id) return false;
+    if (seenMsgIds.has(id)) return true;
+    seenMsgIds.add(id);
+    if (seenMsgIds.size > 3000) seenMsgIds.delete(seenMsgIds.values().next().value);
+    return false;
+  }
 
-    // Viewers drop these compliment call-outs a lot; answer with a
-    // follow nudge instead of reading the raw slang back out loud.
-    const COMPLIMENT_REGEX = /\bg+y+a+t+\b|\bcakes?\b|\bo+u*\s*shi+\b/i;
-    const COMPLIMENT_REPLY = "Please follow Greyvoth and thanks for the compliments.";
+  const isShareSpam = createShareSpamCheck();
 
+  return function attach(connection) {
     connection.on("chat", (data) => {
       if (seen(data)) return;
-      const user = data.nickname || data.uniqueId || "viewer";
+      const user = nameOf(data);
       const msg = data.content || data.comment || data.text || "";
       if (!msg) return;
-      win.webContents.send("tiktok-event", {
-        type: "chat",
-        user,
-        message: `${user}: ${msg}`,
-      });
+      const ttsName = spokenNameFor(data);
+      const silenced = !ttsName || blocklist.hasBlockedWord(msg);
+      send("chat", { user, message: `${user}: ${msg}`, silenced });
+      if (silenced) return;
       if (COMPLIMENT_REGEX.test(msg)) {
-        enqueueSpeech(COMPLIMENT_REPLY);
+        enqueueSpeech(complimentReply);
         return;
       }
-      const ttsName = safePsString(user) || data.uniqueId || "someone";
       const ttsMsg = safePsString(msg);
       enqueueSpeech(ttsMsg ? `${ttsName} says ${ttsMsg}` : `${ttsName} sent a message`);
     });
 
     connection.on("like", (data) => {
       if (seen(data)) return;
-      const user = data.nickname || data.uniqueId || "viewer";
+      const user = nameOf(data);
       const total = data.total || data.totalLikeCount || data.likeCount || 0;
-      win.webContents.send("tiktok-event", {
-        type: "like",
-        user,
-        message: `${user} liked`,
-        likes: total,
-      });
+      send("like", { user, message: `${user} liked`, likes: total });
     });
 
     connection.on("member", (data) => {
       if (seen(data)) return;
-      const user = data.nickname || data.uniqueId || "viewer";
-      win.webContents.send("tiktok-event", {
-        type: "member",
-        user,
-        message: `${user} joined!`,
-      });
+      const user = nameOf(data);
+      send("member", { user, message: `${user} joined!` });
     });
 
     connection.on("social", (data) => {
@@ -254,87 +211,160 @@ async function connectTiktok(win, username) {
       const key = (data.key || "").toLowerCase();
       const isFollow = displayType.includes("follow") || key.includes("follow");
       const isShare = displayType.includes("share") || key.includes("share");
+      if ((!isFollow && !isShare) || seen(data)) return;
 
+      const user = nameOf(data);
+      const ttsName = spokenNameFor(data);
       if (isFollow) {
-        if (seen(data)) return;
-        const user = data.nickname || data.uniqueId || "viewer";
-        const ttsName = safePsString(user) || data.uniqueId || "someone";
-        win.webContents.send("tiktok-event", {
-          type: "follow",
-          user,
-          message: `${user} followed!`,
-        });
-        enqueueSpeech(`Thank you ${ttsName} for the follow!`);
-      } else if (isShare) {
-        if (seen(data)) return;
-        const user = data.nickname || data.uniqueId || "viewer";
-        const userKey = data.uniqueId || user;
-        const spam = isShareSpam(userKey);
-        win.webContents.send("tiktok-event", {
-          type: "share",
-          user,
-          message: `${user} shared!`,
-          spam,
-        });
-        if (!spam) {
-          const ttsName = safePsString(user) || data.uniqueId || "someone";
-          enqueueSpeech(`Thank you ${ttsName} for the share!`);
-        }
+        send("follow", { user, message: `${user} followed!` });
+        if (ttsName) enqueueSpeech(`Thank you ${ttsName} for the follow!`);
+      } else {
+        const spam = isShareSpam(data.uniqueId || user);
+        send("share", { user, message: `${user} shared!`, spam });
+        if (!spam && ttsName) enqueueSpeech(`Thank you ${ttsName} for the share!`);
       }
     });
 
     connection.on("gift", (data) => {
       if (seen(data)) return;
-      if (!data.repeatEnd && data.repeatCount > 1) return;
-      const user = data.nickname || data.uniqueId || "viewer";
+      // Streakable gifts (giftType 1) fire while the streak runs and once
+      // more at the end with repeatEnd: true. Only handle that final event.
+      if (data.giftType === 1 && !data.repeatEnd) return;
+      const user = nameOf(data);
       const count = data.repeatCount || 1;
-      const soundKey = count >= 100 ? "bigGift" : count >= 10 ? "multiGift" : "smallGift";
-      win.webContents.send("tiktok-event", {
-        type: "gift",
+      send("gift", {
         user,
-        message: `${user} sent a gift x${count}`,
-        soundKey,
+        message: `${user} sent ${data.giftName || "a gift"} x${count}`,
+        soundKey: giftSoundKey(count, data.diamondCount),
       });
-    });
-
-    connection.on("disconnected", () => {
-      win.webContents.send("tiktok-status", { connected: false });
+      const ttsName = spokenNameFor(data);
+      if (ttsName) {
+        enqueueSpeech(`Thank you ${ttsName} for ${giftPhrase(count, safePsString(data.giftName))}!`);
+      }
     });
 
     connection.on("error", (err) => {
       console.error("TikTok connection error:", err);
-      win.webContents.send("tiktok-event", {
-        type: "error",
-        message: `Connection error: ${err.message || err}`,
-      });
+      send("error", { message: `Connection error: ${err.message || err}` });
+    });
+  };
+}
+
+// A session runs from Connect until Disconnect, the stream ending, or
+// giving up. Inside it, a failed or dropped connection is retried
+// (5s, 10s, 20s, then every 30s) for up to 10 minutes. That also lets you
+// press Connect before going live.
+const RETRY_WINDOW_MS = 10 * 60 * 1000;
+let session = null;
+
+function startSession(win, username) {
+  endSession();
+  session = {
+    win,
+    username,
+    attachHandlers: createEventHandlers(win, username),
+    connection: null,
+    retryTimer: null,
+    attempt: 0,
+    retryingSince: null,
+    wasConnected: false,
+  };
+  openConnection(session);
+}
+
+function closeConnection(s) {
+  if (!s.connection) return;
+  try { s.connection.removeAllListeners(); } catch (e) {}
+  try { s.connection.disconnect(); } catch (e) {}
+  s.connection = null;
+}
+
+// Ends the session without telling the page; callers send the status.
+function endSession() {
+  const s = session;
+  session = null;
+  speechQueue = [];
+  if (!s) return;
+  clearTimeout(s.retryTimer);
+  closeConnection(s);
+}
+
+async function openConnection(s) {
+  let connection = null;
+  try {
+    const { WebcastPushConnection } = await import("tiktok-live-connector/legacy");
+    if (session !== s) return;
+
+    connection = new WebcastPushConnection(s.username, {
+      authenticateWs: true,
+      signApiKey: process.env.EULER_API_KEY || undefined,
+      session: {
+        cookie: {
+          type: "cookie",
+          value: parseTiktokCookies(process.env.TIKTOK_COOKIES),
+        },
+      },
+    });
+    s.connection = connection;
+    s.attachHandlers(connection);
+
+    connection.on("streamEnd", () => {
+      if (session !== s) return;
+      endSession();
+      sendTo(s.win, "tiktok-event", { type: "info", message: "The LIVE has ended." });
+      sendTo(s.win, "tiktok-status", { connected: false });
+    });
+    connection.on("disconnected", () => {
+      if (session === s && s.connection === connection) scheduleRetry(s, "TikTok closed the connection");
     });
 
     await connection.connect();
-    win.webContents.send("tiktok-status", { connected: true });
-    console.log(`Connected to @${username}'s live`);
-
+    // Disconnected, reconnected or retrying while this connection was opening.
+    if (session !== s || s.connection !== connection) {
+      try { connection.disconnect(); } catch (e) {}
+      return;
+    }
+    s.attempt = 0;
+    s.retryingSince = null;
+    s.wasConnected = true;
+    sendTo(s.win, "tiktok-status", { connected: true });
+    console.log(`Connected to @${s.username}'s live`);
   } catch (err) {
+    if (session !== s || s.connection !== connection) return;
     console.error("Connect error:", err);
-    win.webContents.send("tiktok-event", {
-      type: "error",
-      message: `Failed to connect: ${err.message || err}`,
-    });
-    win.webContents.send("tiktok-status", { connected: false });
-    tiktokConnection = null;
+    scheduleRetry(s, err.message || String(err));
   }
 }
 
-function disconnectTiktok(win, notify = true) {
-  if (tiktokConnection) {
-    try { tiktokConnection.removeAllListeners(); } catch (e) {}
-    try { tiktokConnection.disconnect(); } catch (e) {}
-    tiktokConnection = null;
+function scheduleRetry(s, reason) {
+  if (s.retryTimer) return; // a retry is already pending
+  closeConnection(s);
+  s.retryingSince ??= Date.now();
+
+  if (Date.now() - s.retryingSince > RETRY_WINDOW_MS) {
+    endSession();
+    sendTo(s.win, "tiktok-event", {
+      type: "error",
+      message: `Gave up after 10 minutes of retrying. Last error: ${reason}`,
+    });
+    sendTo(s.win, "tiktok-status", { connected: false });
+    return;
   }
-  speechQueue = [];
-  isSpeaking = false;
-  if (notify && win) {
-    win.webContents.send("tiktok-status", { connected: false });
+
+  s.attempt += 1;
+  if (s.attempt === 1) {
+    sendTo(s.win, "tiktok-event", {
+      type: "info",
+      message: s.wasConnected
+        ? `Connection lost (${reason}). Reconnecting...`
+        : `Couldn't connect (${reason}). Retrying...`,
+    });
   }
+  sendTo(s.win, "tiktok-status", { connected: false, retrying: true, attempt: s.attempt });
+  s.retryTimer = setTimeout(() => {
+    s.retryTimer = null;
+    if (session === s) openConnection(s);
+  }, retryDelayMs(s.attempt));
 }
 
 function createWindow() {
@@ -343,7 +373,6 @@ function createWindow() {
     height: 700,
     webPreferences: {
       contextIsolation: true,
-      enableRemoteModule: false,
       nodeIntegration: false,
       preload: path.resolve(__dirname, "preload.js"),
     },
@@ -359,6 +388,8 @@ function createWindow() {
 
 ipcMain.on("speak-text", (_event, text) => enqueueSpeech(text));
 ipcMain.handle("read-sound", async (_event, filePath) => {
+  // Only ever hand audio files to the page, never arbitrary files.
+  if (!/\.(mp3|wav)$/i.test(String(filePath))) return null;
   try {
     const fullPath = path.isAbsolute(filePath) ? filePath : path.join(__dirname, filePath);
     return await fs.promises.readFile(fullPath);
@@ -373,13 +404,14 @@ ipcMain.on("set-voice", (_event, voice) => {
 });
 ipcMain.on("set-mute", (_event, value) => {
   isMuted = !!value;
+  if (isMuted) speechQueue = [];
 });
 
 ipcMain.on("connect-tiktok", (event, username) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (win && username) {
     console.log(`Connecting to @${username}...`);
-    connectTiktok(win, username);
+    startSession(win, username);
   } else if (win) {
     win.webContents.send("tiktok-event", {
       type: "error",
@@ -389,17 +421,13 @@ ipcMain.on("connect-tiktok", (event, username) => {
 });
 
 ipcMain.on("disconnect-tiktok", (event) => {
+  endSession();
   const win = BrowserWindow.fromWebContents(event.sender);
-  disconnectTiktok(win, true);
+  if (win) sendTo(win, "tiktok-status", { connected: false });
 });
 
-ipcMain.handle("dialog:openFile", async () => {
-  const { canceled, filePaths } = await dialog.showOpenDialog({
-    properties: ["openFile"],
-    filters: [{ name: "Audio Files", extensions: ["mp3", "wav"] }],
-  });
-  if (canceled) return null;
-  return filePaths[0];
+ipcMain.on("set-blocklist", (_event, list) => {
+  blocklist = createBlocklist(list || {});
 });
 
 app.whenReady().then(() => {

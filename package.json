@@ -5,13 +5,12 @@
   "main": "main.cjs",
   "type": "module",
   "scripts": {
-    "dev": "concurrently -k \"vite\" \"npx wait-on http://localhost:5173 && node scripts/run-electron.cjs\"",
     "vite": "vite",
     "electron": "node scripts/run-electron.cjs",
     "build": "vite build",
     "preview": "vite preview",
     "start": "concurrently -k \"vite\" \"npx wait-on http://localhost:5173 && node scripts/run-electron.cjs\"",
-    "test": "echo \"No tests configured\"",
+    "test": "node --test test/helpers.test.js",
     "dist": "npm run build && electron-builder"
   },
   "author": "Keith Jeter",
@@ -19,15 +18,14 @@
   "dependencies": {
     "@fortawesome/fontawesome-free": "^6.6.0",
     "dotenv": "^16.4.5",
-    "electron": "^29.0.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-router-dom": "^6.30.1",
     "tiktok-live-connector": "^2.4.0"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^5.0.2",
     "concurrently": "^8.2.2",
+    "electron": "^29.0.0",
     "electron-builder": "^26.0.12",
     "vite": "^5.4.10",
     "wait-on": "^7.2.0"
@@ -41,8 +39,10 @@
     "files": [
       "dist/**/*",
       "main.cjs",
+      "helpers.cjs",
       "preload.js",
       "sounds/**/*",
+      "!sounds/extras/**",
       "package.json"
     ],
     "win": {

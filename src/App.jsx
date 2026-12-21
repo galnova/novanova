@@ -1,15 +1,106 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  HashRouter as Router,
-  Routes,
-  Route,
-  Link,
-  useNavigate,
-} from "react-router-dom";
-import "@fortawesome/fontawesome-free/css/all.min.css";
+import "@fortawesome/fontawesome-free/css/fontawesome.min.css";
+import "@fortawesome/fontawesome-free/css/solid.min.css";
 import "./App.css";
+import { milestoneAtOrBelow } from "./milestone.js";
 
-function Drawer({ isOpen, onClose }) {
+const EVENT_ICONS = {
+  chat: "fa-comment",
+  gift: "fa-gift",
+  follow: "fa-user-plus",
+  like: "fa-heart",
+  error: "fa-exclamation-circle",
+  share: "fa-share",
+  member: "fa-user",
+  info: "fa-info-circle",
+};
+
+const CELEBRATORY_WORDS = [
+  "Amazing",
+  "Spectacular",
+  "Fantastic",
+  "Exciting",
+  "Awesome",
+  "Brilliant",
+  "Incredible",
+  "Outstanding",
+  "Wonderful",
+  "Epic",
+];
+
+const DEFAULT_SOUNDS = {
+  smallGift: "sounds/small-gift.mp3",
+  bigGift: "sounds/big-gift.mp3",
+  multiGift: "sounds/multi-gift.mp3",
+  follow: "sounds/follow.mp3",
+  share: "sounds/share.mp3",
+};
+
+// Fake TikTok events for the test buttons. They run through the same
+// handler as real events; `speak` stands in for the speech main.cjs adds.
+const TEST_EVENTS = [
+  {
+    label: "Test Chat",
+    icon: "fa-comment",
+    event: { type: "chat", user: "User123", message: "User123: Hello World!" },
+    speak: "User123 says Hello World!",
+  },
+  {
+    label: "Test Small Gift",
+    icon: "fa-gift",
+    event: { type: "gift", user: "User456", message: "User456 sent Rose x1", soundKey: "smallGift" },
+    speak: "Thank you User456 for the Rose!",
+  },
+  {
+    label: "Test Big Gift",
+    icon: "fa-gifts",
+    event: { type: "gift", user: "User789", message: "User789 sent Lion x1", soundKey: "bigGift" },
+    speak: "Thank you User789 for the Lion!",
+  },
+  {
+    label: "Test Multi Gift",
+    icon: "fa-gifts",
+    event: { type: "gift", user: "User999", message: "User999 sent Rose x10", soundKey: "multiGift" },
+    speak: "Thank you User999 for 10 Roses!",
+  },
+  {
+    label: "Test Like",
+    icon: "fa-thumbs-up",
+    event: { type: "like", user: "User321", message: "User321 liked" },
+  },
+  {
+    label: "Test Follow",
+    icon: "fa-user-plus",
+    event: { type: "follow", user: "User654", message: "User654 followed!" },
+    speak: "Thank you User654 for the follow!",
+  },
+  {
+    label: "Test Share",
+    icon: "fa-share",
+    event: { type: "share", user: "User111", message: "User111 shared!" },
+    speak: "Thank you User111 for the share!",
+  },
+];
+
+const PAGES = [
+  { page: "home", icon: "fa-home", label: "Home" },
+  { page: "about", icon: "fa-info-circle", label: "About" },
+  { page: "settings", icon: "fa-cog", label: "Settings" },
+];
+
+function formatDuration(ms) {
+  const totalSeconds = Math.floor(ms / 1000);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const parts = [];
+  if (hours) parts.push(`${hours}h`);
+  if (hours || minutes) parts.push(`${minutes}m`);
+  parts.push(`${seconds}s`);
+  return parts.join(" ");
+}
+
+function Drawer({ isOpen, onClose, onNavigate }) {
   return (
     <>
       <div
@@ -22,24 +113,48 @@ function Drawer({ isOpen, onClose }) {
           <i className="fas fa-times"></i>
         </button>
         <nav>
-          <Link to="/" onClick={onClose}>
-            <i className="fas fa-home"></i> Home
-          </Link>
-          <Link to="/about" onClick={onClose}>
-            <i className="fas fa-info-circle"></i> About
-          </Link>
-          <Link to="/settings" onClick={onClose}>
-            <i className="fas fa-cog"></i> Settings
-          </Link>
+          {PAGES.map(({ page, icon, label }) => (
+            <a
+              key={page}
+              href="#"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate(page);
+                onClose();
+              }}
+            >
+              <i className={`fas ${icon}`}></i> {label}
+            </a>
+          ))}
         </nav>
       </div>
     </>
   );
 }
 
-function Home({ soundConfig }) {
+function HamburgerMenu({ onNavigate }) {
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  return (
+    <>
+      <button className="hamburger" onClick={() => setDrawerOpen(true)}>
+        <i className="fas fa-bars"></i>
+      </button>
+      <Drawer
+        isOpen={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        onNavigate={onNavigate}
+      />
+    </>
+  );
+}
+
+// Stays mounted while Settings or About is open (just hidden), so the live
+// session's log, counts and connection state survive page changes.
+function Home({ soundConfig, hidden, onNavigate }) {
   const [events, setEvents] = useState([]);
   const [connected, setConnected] = useState(false);
+  // Auto-reconnect attempt number from main.cjs; 0 when not retrying.
+  const [retryAttempt, setRetryAttempt] = useState(0);
   const [voice, setVoice] = useState("Zira");
   const [muted, setMuted] = useState(false);
   const [username, setUsername] = useState(
@@ -57,81 +172,10 @@ function Home({ soundConfig }) {
   const [showSummary, setShowSummary] = useState(false);
   const [sessionDuration, setSessionDuration] = useState(0);
   const sessionStartRef = useRef(null);
-
-  const soundConfigRef = useRef(soundConfig);
-  useEffect(() => {
-    soundConfigRef.current = soundConfig;
-  }, [soundConfig]);
-
-  const mutedRef = useRef(muted);
-  useEffect(() => {
-    mutedRef.current = muted;
-  }, [muted]);
-
-  const EVENT_ICONS = {
-    chat: "fa-comment",
-    gift: "fa-gift",
-    follow: "fa-user-plus",
-    like: "fa-heart",
-    error: "fa-exclamation-circle",
-    share: "fa-share",
-    member: "fa-user",
-  };
-
-  useEffect(() => {
-    const eventHandler = (data) => {
-      const isSpamShare = data.type === "share" && data.spam;
-      if (!isSpamShare) {
-        setEvents((prev) => [data, ...prev].slice(0, 50));
-      }
-
-      if (data.type === "error") {
-        setError(data.msg || data.message);
-      }
-      if (data.type === "like") {
-        setLikeCount(data.likes || 0);
-        checkMilestone(data.likes || 0);
-      }
-      if (data.type === "follow") {
-        setFollowCount((prev) => prev + 1);
-        setRecentFollowers((prev) => [data.user, ...prev].slice(0, 5));
-        playAudio(soundConfigRef.current.follow);
-      }
-      if (data.type === "share") {
-        setShareCount((prev) => prev + 1);
-        if (!isSpamShare) playAudio(soundConfigRef.current.share);
-      }
-      if (data.type === "gift") {
-        playAudio(soundConfigRef.current[data.soundKey] || soundConfigRef.current.smallGift);
-      }
-      if (data.type === "chat") {
-        setChatCount((prev) => prev + 1);
-      }
-    };
-
-    const statusHandler = (data) => {
-      setConnected(data.connected);
-      if (!data.connected) {
-        if (sessionStartRef.current) {
-          setSessionDuration(Date.now() - sessionStartRef.current);
-        }
-        setShowSummary(true);
-      } else {
-        setError(null);
-      }
-    };
-
-    const listener1 = window.electronAPI?.onTiktokEvent(eventHandler);
-    const listener2 = window.electronAPI?.onTiktokStatus(statusHandler);
-
-    return () => {
-      window.electronAPI?.removeTiktokEvent?.(listener1);
-      window.electronAPI?.removeTiktokStatus?.(listener2);
-    };
-  }, []);
+  const lastMilestoneRef = useRef(null);
 
   async function playAudio(filePath) {
-    if (!filePath || mutedRef.current) return;
+    if (!filePath || muted) return;
     try {
       const data = await window.electronAPI?.readSound(filePath);
       if (!data) return;
@@ -145,51 +189,85 @@ function Home({ soundConfig }) {
     }
   }
 
-  const addTestEvent = (type, msg, sound = null, speak = false, user = null) => {
-    const event = { type, message: msg };
-    setEvents((prev) => [event, ...prev].slice(0, 50));
-    if (sound) playAudio(sound);
-    if (speak) window.electronAPI?.speak(msg);
+  // Likes arrive in batches, so announce any milestone the total passed.
+  // The first total after connecting only sets the starting point, so
+  // milestones from before the bot joined aren't announced.
+  function announceMilestone(likes) {
+    const milestone = milestoneAtOrBelow(likes);
+    const last = lastMilestoneRef.current;
+    if (last !== null && milestone <= last) return;
+    lastMilestoneRef.current = milestone;
+    if (last === null || milestone === 0) return;
+    const word = CELEBRATORY_WORDS[Math.floor(Math.random() * CELEBRATORY_WORDS.length)];
+    window.electronAPI?.speak(`${milestone} likes... ${word}!`);
+  }
 
-    if (type === "like") {
-      setLikeCount((prev) => {
-        const newCount = prev + 1;
-        checkMilestone(newCount);
-        return newCount;
-      });
+  function handleEvent(data) {
+    const isSpamShare = data.type === "share" && data.spam;
+    if (!isSpamShare) {
+      setEvents((prev) => [data, ...prev].slice(0, 50));
     }
-    if (type === "follow") {
-      setFollowCount((prev) => prev + 1);
-      if (user) setRecentFollowers((prev) => [user, ...prev].slice(0, 5));
+
+    switch (data.type) {
+      case "error":
+        setError(data.message);
+        break;
+      case "like":
+        setLikeCount(data.likes || 0);
+        announceMilestone(data.likes || 0);
+        break;
+      case "follow":
+        setFollowCount((prev) => prev + 1);
+        setRecentFollowers((prev) => [data.user, ...prev].slice(0, 5));
+        playAudio(soundConfig.follow);
+        break;
+      case "share":
+        setShareCount((prev) => prev + 1);
+        if (!isSpamShare) playAudio(soundConfig.share);
+        break;
+      case "gift":
+        playAudio(soundConfig[data.soundKey] || soundConfig.smallGift);
+        break;
+      case "chat":
+        setChatCount((prev) => prev + 1);
+        break;
     }
-    if (type === "share") setShareCount((prev) => prev + 1);
-    if (type === "chat") setChatCount((prev) => prev + 1);
-  };
+  }
 
-  const celebratoryWords = [
-    "Amazing",
-    "Spectacular",
-    "Fantastic",
-    "Exciting",
-    "Awesome",
-    "Brilliant",
-    "Incredible",
-    "Outstanding",
-    "Wonderful",
-    "Epic",
-  ];
-
-  const checkMilestone = (count) => {
-    if (count <= 0) return;
-    const isMilestone =
-      (count <= 500 && count % 100 === 0) ||
-      (count > 500 && count <= 10000 && count % 500 === 0) ||
-      (count > 10000 && count % 1000 === 0);
-
-    if (isMilestone) {
-      const word = celebratoryWords[Math.floor(Math.random() * celebratoryWords.length)];
-      window.electronAPI?.speak(`${count} likes... ${word}!`);
+  // The session starts when the connection succeeds, and the summary
+  // only appears when a session that actually started ends. While main.cjs
+  // is retrying, the session (and its counts) carries on.
+  function handleStatus({ connected, retrying, attempt }) {
+    setConnected(connected);
+    setRetryAttempt(retrying ? attempt : 0);
+    if (retrying) return;
+    if (connected) {
+      setError(null);
+      if (!sessionStartRef.current) sessionStartRef.current = Date.now();
+    } else if (sessionStartRef.current) {
+      setSessionDuration(Date.now() - sessionStartRef.current);
+      sessionStartRef.current = null;
+      setShowSummary(true);
     }
+  }
+
+  // Subscribe once; the ref always points at this render's handlers, so
+  // they see the current mute and sound settings.
+  const handlersRef = useRef(null);
+  handlersRef.current = { handleEvent, handleStatus };
+  useEffect(() => {
+    const api = window.electronAPI;
+    const onEvent = api?.onTiktokEvent((d) => handlersRef.current.handleEvent(d));
+    const onStatus = api?.onTiktokStatus((d) => handlersRef.current.handleStatus(d));
+    return () => {
+      api?.removeTiktokEvent(onEvent);
+      api?.removeTiktokStatus(onStatus);
+    };
+  }, []);
+
+  const runTest = ({ event, speak }) => {
+    handleEvent(event.type === "like" ? { ...event, likes: likeCount + 1 } : event);
+    if (speak) window.electronAPI?.speak(speak);
   };
 
   const toggleVoice = () => {
@@ -219,49 +297,34 @@ function Home({ soundConfig }) {
     setChatCount(0);
     setRecentFollowers([]);
     setSessionDuration(0);
-    sessionStartRef.current = Date.now();
+    sessionStartRef.current = null;
+    lastMilestoneRef.current = null;
   };
 
-  const handleDisconnect = () => {
-    window.electronAPI?.disconnectTiktok?.();
-    setConnected(false);
-    if (sessionStartRef.current) {
-      setSessionDuration(Date.now() - sessionStartRef.current);
-    }
-    setShowSummary(true);
-  };
+  // main.cjs answers with a "disconnected" status, which shows the summary.
+  const handleDisconnect = () => window.electronAPI?.disconnectTiktok();
 
-  const formatDuration = (ms) => {
-    const totalSeconds = Math.floor(ms / 1000);
-    const hours = Math.floor(totalSeconds / 3600);
-    const minutes = Math.floor((totalSeconds % 3600) / 60);
-    const seconds = totalSeconds % 60;
-    const parts = [];
-    if (hours) parts.push(`${hours}h`);
-    if (hours || minutes) parts.push(`${minutes}m`);
-    parts.push(`${seconds}s`);
-    return parts.join(" ");
-  };
+  const status = connected
+    ? { className: "connected", text: "Connected to TikTok" }
+    : retryAttempt
+      ? { className: "retrying", text: `Reconnecting... (attempt ${retryAttempt})` }
+      : { className: "disconnected", text: "Disconnected" };
+
+  const connectButton = connected
+    ? { icon: "fa-check-circle", label: "Connected" }
+    : retryAttempt
+      ? { icon: "fa-sync fa-spin", label: "Retrying" }
+      : error
+      ? { icon: "fa-times-circle", label: "Failed" }
+      : { icon: "fa-plug", label: "Connect" };
 
   return (
-    <div className="App">
+    <div className="App" hidden={hidden}>
       <div className="status-header">
-        <div
-          className={`status-bar ${connected ? "connected" : "disconnected"}`}
-        >
-          {connected ? (
-            <>
-              <i className="fas fa-circle" style={{ color: "#22c55e" }}></i>{" "}
-              Connected to TikTok
-            </>
-          ) : (
-            <>
-              <i className="fas fa-circle" style={{ color: "#ef4444" }}></i>{" "}
-              Disconnected
-            </>
-          )}
+        <div className={`status-bar ${status.className}`}>
+          <i className="fas fa-circle"></i> {status.text}
         </div>
-        <HamburgerMenu />
+        <HamburgerMenu onNavigate={onNavigate} />
       </div>
 
       <h1>TikTok Live Bot</h1>
@@ -275,27 +338,17 @@ function Home({ soundConfig }) {
               value={username}
               onChange={(e) => setUsername(e.target.value)}
             />
+            {/* Connected wins over error: a mid-stream error shows in the
+                banner below but doesn't flip a live connection to "Failed". */}
             <button
               onClick={handleConnect}
-              className={error ? "error" : connected ? "connected" : ""}
+              className={connected ? "connected" : error ? "error" : ""}
             >
-              {error ? (
-                <>
-                  <i className="fas fa-times-circle"></i> Failed
-                </>
-              ) : connected ? (
-                <>
-                  <i className="fas fa-check-circle"></i> Connected
-                </>
-              ) : (
-                <>
-                  <i className="fas fa-plug"></i> Connect
-                </>
-              )}
+              <i className={`fas ${connectButton.icon}`}></i> {connectButton.label}
             </button>
-            {connected && (
+            {(connected || retryAttempt > 0) && (
               <button onClick={handleDisconnect} className="disconnect-btn">
-                <i className="fas fa-plug"></i> Disconnect
+                <i className="fas fa-plug"></i> {connected ? "Disconnect" : "Stop"}
               </button>
             )}
           </div>
@@ -348,81 +401,26 @@ function Home({ soundConfig }) {
           <i className="fas fa-vial"></i> Test Controls
           <i
             className={`fas ${showTests ? "fa-chevron-up" : "fa-chevron-down"}`}
-            style={{ marginLeft: "8px" }}
           ></i>
         </button>
       </h2>
 
       {showTests && (
         <div className="test-controls">
-          <button
-            onClick={() =>
-              addTestEvent("chat", "User123 says Hello World!", null, true)
-            }
-          >
-            <i className="fas fa-comment"></i> Test Chat
-          </button>
-          <button
-            onClick={() =>
-              addTestEvent(
-                "gift",
-                "User456 sent a Rose",
-                soundConfig.smallGift
-              )
-            }
-          >
-            <i className="fas fa-gift"></i> Test Small Gift
-          </button>
-          <button
-            onClick={() =>
-              addTestEvent(
-                "gift",
-                "User789 sent a BIG gift",
-                soundConfig.bigGift
-              )
-            }
-          >
-            <i className="fas fa-gifts"></i> Test Big Gift
-          </button>
-          <button
-            onClick={() =>
-              addTestEvent(
-                "gift",
-                "User999 sent a COMBO gift",
-                soundConfig.multiGift
-              )
-            }
-          >
-            <i className="fas fa-gifts"></i> Test Multi Gift
-          </button>
-          <button onClick={() => addTestEvent("like", "User321 liked")}>
-            <i className="fas fa-thumbs-up"></i> Test Like
-          </button>
-          <button
-            onClick={() => {
-              addTestEvent("follow", "User654 followed!", soundConfig.follow, false, "User654");
-              window.electronAPI?.speak("Thank you User654 for the follow!");
-            }}
-
-          >
-            <i className="fas fa-user-plus"></i> Test Follow
-          </button>
-          <button
-            onClick={() => {
-              addTestEvent("share", "User111 shared!", soundConfig.share);
-              window.electronAPI?.speak("Thank you User111 for the share!");
-            }}
-          >
-            <i className="fas fa-share"></i> Test Share
-          </button>
+          {TEST_EVENTS.map((test) => (
+            <button key={test.label} onClick={() => runTest(test)}>
+              <i className={`fas ${test.icon}`}></i> {test.label}
+            </button>
+          ))}
         </div>
       )}
 
       <div className="events">
         {events.map((e, i) => (
-          <div key={i} className={`event ${e.type}`}>
+          <div key={i} className={`event ${e.type}${e.silenced ? " silenced" : ""}`}>
             <i className={`fas ${EVENT_ICONS[e.type] || "fa-bell"}`}></i>{" "}
-            {e.message || e.msg}
+            {e.message}
+            {e.silenced && <span className="event-note">not read aloud (blocklist)</span>}
           </div>
         ))}
       </div>
@@ -462,23 +460,10 @@ function Home({ soundConfig }) {
   );
 }
 
-function HamburgerMenu() {
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  return (
-    <>
-      <button className="hamburger" onClick={() => setDrawerOpen(true)}>
-        <i className="fas fa-bars"></i>
-      </button>
-      <Drawer isOpen={drawerOpen} onClose={() => setDrawerOpen(false)} />
-    </>
-  );
-}
-
-function About() {
-  const navigate = useNavigate();
+function About({ onBack }) {
   return (
     <div className="sub-page">
-      <button onClick={() => navigate(-1)}>
+      <button onClick={onBack}>
         <i className="fas fa-arrow-left"></i> Back
       </button>
       <h1>About</h1>
@@ -505,16 +490,17 @@ function About() {
   );
 }
 
-function Settings({ soundConfig, setSoundConfig }) {
-  const navigate = useNavigate();
-
+function Settings({ soundConfig, setSoundConfig, blocklist, setBlocklist, onBack }) {
   const handleInputChange = (key, value) => {
     setSoundConfig((prev) => ({ ...prev, [key]: value }));
+  };
+  const handleBlocklistChange = (key, value) => {
+    setBlocklist((prev) => ({ ...prev, [key]: value }));
   };
 
   return (
     <div className="sub-page">
-      <button onClick={() => navigate(-1)}>
+      <button onClick={onBack}>
         <i className="fas fa-arrow-left"></i> Back
       </button>
       <h1>Settings</h1>
@@ -546,45 +532,77 @@ function Settings({ soundConfig, setSoundConfig }) {
           </div>
         ))}
       </div>
+
+      <div className="settings-section">
+        <h3>Blocklist</h3>
+        <p className="settings-tip">
+          The bot never reads these aloud. Chat with a blocked word is skipped,
+          and blocked users are never spoken or thanked by name. Everything
+          still shows in the event log. One entry per line; case doesn&apos;t
+          matter.
+        </p>
+        <div className="settings-item">
+          <strong>Blocked words</strong>
+          <textarea
+            value={blocklist.words}
+            placeholder={"one word or phrase per line"}
+            onChange={(e) => handleBlocklistChange("words", e.target.value)}
+          />
+        </div>
+        <div className="settings-item">
+          <strong>Blocked users</strong>
+          <textarea
+            value={blocklist.users}
+            placeholder={"@username or display name, one per line"}
+            onChange={(e) => handleBlocklistChange("users", e.target.value)}
+          />
+        </div>
+      </div>
     </div>
   );
 }
 
-export default function RootApp() {
+export default function App() {
+  const [page, setPage] = useState("home");
   const [soundConfig, setSoundConfig] = useState(() => {
     const saved = localStorage.getItem("soundConfig");
-    return saved
-      ? JSON.parse(saved)
-      : {
-          smallGift: "sounds/small-gift.mp3",
-          bigGift: "sounds/big-gift.mp3",
-          multiGift: "sounds/multi-gift.mp3",
-          follow: "sounds/follow.mp3",
-          share: "sounds/share.mp3",
-        };
+    return saved ? JSON.parse(saved) : DEFAULT_SOUNDS;
   });
 
   useEffect(() => {
     localStorage.setItem("soundConfig", JSON.stringify(soundConfig));
   }, [soundConfig]);
 
+  const [blocklist, setBlocklist] = useState(() => {
+    const saved = localStorage.getItem("blocklist");
+    return saved ? JSON.parse(saved) : { words: "", users: "" };
+  });
+
+  // Saved here, enforced in main.cjs (which does the speaking).
+  useEffect(() => {
+    localStorage.setItem("blocklist", JSON.stringify(blocklist));
+    window.electronAPI?.setBlocklist(blocklist);
+  }, [blocklist]);
+
+  const goHome = () => setPage("home");
+
   return (
-    <Router>
-      <main>
-        <Routes>
-          <Route path="/" element={<Home soundConfig={soundConfig} />} />
-          <Route path="/about" element={<About />} />
-          <Route
-            path="/settings"
-            element={
-              <Settings
-                soundConfig={soundConfig}
-                setSoundConfig={setSoundConfig}
-              />
-            }
-          />
-        </Routes>
-      </main>
-    </Router>
+    <main>
+      <Home
+        soundConfig={soundConfig}
+        hidden={page !== "home"}
+        onNavigate={setPage}
+      />
+      {page === "about" && <About onBack={goHome} />}
+      {page === "settings" && (
+        <Settings
+          soundConfig={soundConfig}
+          setSoundConfig={setSoundConfig}
+          blocklist={blocklist}
+          setBlocklist={setBlocklist}
+          onBack={goHome}
+        />
+      )}
+    </main>
   );
 }

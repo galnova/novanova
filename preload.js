@@ -1,11 +1,8 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
-console.log("✅ Preload loaded");
-
 contextBridge.exposeInMainWorld("electronAPI", {
   // --- TikTok events from main -> React
   onTiktokEvent: (callback) => {
-    ipcRenderer.removeAllListeners("tiktok-event");
     const listener = (_event, data) => callback(data);
     ipcRenderer.on("tiktok-event", listener);
     return listener;
@@ -15,7 +12,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
   },
 
   onTiktokStatus: (callback) => {
-    ipcRenderer.removeAllListeners("tiktok-status");
     const listener = (_event, data) => callback(data);
     ipcRenderer.on("tiktok-status", listener);
     return listener;
@@ -29,11 +25,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
   speak: (text) => ipcRenderer.send("speak-text", text),
   setVoice: (voice) => ipcRenderer.send("set-voice", voice),
   setMute: (value) => ipcRenderer.send("set-mute", value),
+  setBlocklist: (list) => ipcRenderer.send("set-blocklist", list),
 
   // --- Connect / disconnect TikTok
   connectTiktok: (username) => ipcRenderer.send("connect-tiktok", username),
   disconnectTiktok: () => ipcRenderer.send("disconnect-tiktok"),
-
-  // --- File picker for sounds
-  pickFile: () => ipcRenderer.invoke("dialog:openFile"),
 });

@@ -1,23 +1,36 @@
 @import url("https://fonts.googleapis.com/css2?family=Roboto:wght@400;700&display=swap");
 
-body, .App, .sub-page {
+body {
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Roboto", "Helvetica Neue", Arial, sans-serif;
   padding: 20px;
   background: #0d0d0d;
   color: #fff;
-  /* height: 100vh; */
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
 }
 
 main {
   border: solid 2px #facc15;
 }
 
+.App,
+.sub-page {
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+}
+
+.sub-page {
+  min-height: 100vh;
+}
+
+/* Home stays mounted while another page is open; .App's display: flex
+   would otherwise override the hidden attribute. */
+[hidden] {
+  display: none !important;
+}
+
 p {
-    font-size: 16px;
-    line-height: 24px;
+  font-size: 16px;
+  line-height: 24px;
 }
 
 h1 {
@@ -25,124 +38,69 @@ h1 {
   text-align: center;
   margin-bottom: 0;
   font-weight: bold;
-  /* padding-bottom: 24px; */
   text-shadow: 0 0 6px rgba(0, 242, 234, 0.6);
-  /* border-bottom: solid 1px #00c8be; */
 }
 
-.recent-followers {
-    background: #1d2a4d;
-    border: 3px solid #3b82f6;
-    border-radius: 8px;
-    padding: 16px;
-    margin: 0 0 16px 0;
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    flex-wrap: wrap;
+.sub-page h1 {
+  padding-bottom: 24px;
+  border-bottom: solid 1px #00c8be;
 }
 
-.recent-followers-label {
-  color: #60a5fa;
-  font-size: 13px;
-  font-weight: bold;
-  white-space: nowrap;
-}
+/* ---- Buttons: yellow by default, cyan for test controls ---- */
 
-.recent-followers ul {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.recent-followers ul li {
-  background: #2d3d6b;
-  padding: 3px 10px;
-  border-radius: 20px;
-  font-size: 13px;
-  color: #93c5fd;
-}
-
-.controls {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-items: center;
-  gap: 10px;
-  margin: 24px 0;
-}
-
-.controls button {
+.controls button,
+.test-controls button,
+.hamburger,
+.username-input button,
+.sub-page button {
   background: #facc15;
   color: #111;
   border: none;
-  padding: 14px;
   border-radius: 6px;
-  font-size: 16px;
   font-weight: bold;
   cursor: pointer;
   transition: background 0.2s ease;
 }
 
-.controls button:hover {
+.controls button:hover,
+.hamburger:hover,
+.username-input button:hover,
+.sub-page button:hover {
   background: #eab308;
 }
 
-.test-controls {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-items: center;
-  gap: 10px;
-  margin: 0 0 24px 0;
+.controls button,
+.test-controls button {
+  padding: 14px;
+  font-size: 16px;
 }
 
 .test-controls button {
   background: #00f2ea;
-  color: #111;
-  border: none;
-  padding: 14px;
-  border-radius: 6px;
-  font-size: 16px;
-  font-weight: bold;
-  cursor: pointer;
-  transition: background 0.2s ease;
 }
 
 .test-controls button:hover {
   background: #00c8be;
 }
 
-.events {
-  flex: 1;
-  overflow: hidden;
+.controls,
+.test-controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
 }
 
-.events i {
-  background: #dddb58;
-  color: #000000;
-padding: 4px;
-  border-radius: 4px;
-  margin-right: 8px;
+.controls {
+  margin: 24px 0;
 }
 
-.event {
-  padding: 24px;
-  border-radius: 8px;
-  margin-bottom: 10px;
-  font-size: 16px;
-  line-height: 1.4;
+.test-controls {
+  margin: 0 0 24px 0;
 }
 
-.event.chat   { background: #1a1a1a; border-left: 4px solid #00f2ea; }
-.event.gift   { background: #222;    border-left: 4px solid #7dd3fc; }
-.event.follow { background: #1d2a4d; border-left: 4px solid #3b82f6; }
-.event.like   { background: #2d1d4d; border-left: 4px solid #a855f7; }
-.event.error  { background: #4d1d1d; border-left: 4px solid #ef4444; }
-.event.share  { background: #1a2d1a; border-left: 4px solid #22c55e; }
+/* ---- Status bar and menu ---- */
 
 .status-header {
   display: flex;
@@ -171,6 +129,12 @@ padding: 4px;
   animation: pulse-green 2s infinite;
 }
 
+.status-bar.retrying {
+  background: #3d3306;
+  color: #facc15;
+  border: 1px solid #facc15;
+}
+
 .status-bar.disconnected {
   background: #3d0606;
   color: #ef4444;
@@ -179,31 +143,22 @@ padding: 4px;
 }
 
 @keyframes pulse-green {
-  0%   { box-shadow: 0 0 0 0   rgba(34, 197, 94, 0.6); }
+  0%   { box-shadow: 0 0 0 0    rgba(34, 197, 94, 0.6); }
   70%  { box-shadow: 0 0 0 10px rgba(34, 197, 94, 0);   }
-  100% { box-shadow: 0 0 0 0   rgba(34, 197, 94, 0);   }
+  100% { box-shadow: 0 0 0 0    rgba(34, 197, 94, 0);   }
 }
 
 @keyframes pulse-red {
-  0%   { box-shadow: 0 0 0 0   rgba(239, 68, 68, 0.6); }
+  0%   { box-shadow: 0 0 0 0    rgba(239, 68, 68, 0.6); }
   70%  { box-shadow: 0 0 0 10px rgba(239, 68, 68, 0);   }
-  100% { box-shadow: 0 0 0 0   rgba(239, 68, 68, 0);   }
+  100% { box-shadow: 0 0 0 0    rgba(239, 68, 68, 0);   }
 }
 
 .hamburger {
-  background: #facc15;
-  border: none;
-  border-radius: 6px;
   font-size: 20px;
-  font-weight: bold;
   padding: 8px 12px;
-  cursor: pointer;
   z-index: 1500;
   flex-shrink: 0;
-}
-
-.hamburger:hover {
-  background: #eab308;
 }
 
 .drawer {
@@ -289,6 +244,8 @@ padding: 4px;
   pointer-events: auto;
 }
 
+/* ---- Username + connect ---- */
+
 .username-input {
   display: flex;
   justify-content: center;
@@ -300,9 +257,6 @@ padding: 4px;
 .username-input input {
   padding: 11px;
   font-size: 15px;
-  /* border-radius: 6px;
-  border-top-right-radius: 0;
-  border-bottom-right-radius: 0; */
   border: 1px solid #00c8be;
   width: 240px;
   background: #111;
@@ -317,32 +271,27 @@ padding: 4px;
 }
 
 .username-input button {
-  border: none;
   padding: 12px 18px;
-  /* border-radius: 6px;
-  border-top-left-radius: 0;
-  border-bottom-left-radius: 0; */
   font-size: 15px;
-  font-weight: bold;
-  cursor: pointer;
-  transition: background 0.2s ease;
-  background: #facc15;
-  color: #111;
-}
-
-.username-input button:hover {
-  background: #eab308;
+  border-radius: 0;
 }
 
 .username-input button.connected {
   background: #22c55e;
-  color: #111;
 }
 
 .username-input button.error {
   background: #ccc;
   color: #000;
-  border: solid 1px #ccc;
+}
+
+.username-input .disconnect-btn {
+  background: #dc2626;
+  color: #fff;
+}
+
+.username-input .disconnect-btn:hover {
+  background: #b91c1c;
 }
 
 .error-banner {
@@ -361,6 +310,8 @@ padding: 4px;
   to   { opacity: 1; transform: translateY(0); }
 }
 
+/* ---- Live counters ---- */
+
 .like-counter {
   text-align: center;
   margin: 16px 0;
@@ -373,35 +324,40 @@ padding: 4px;
   border: solid 2px #facc15;
 }
 
-.sub-page {
-  min-height: 100vh;
+.recent-followers {
+  background: #1d2a4d;
+  border: 3px solid #3b82f6;
+  border-radius: 8px;
+  padding: 16px;
+  margin: 0 0 16px 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 
-.sub-page h1 {
-  color: #00f2ea;
-  text-align: center;
-  margin-bottom: 0;
+.recent-followers-label {
+  color: #60a5fa;
+  font-size: 13px;
   font-weight: bold;
-  padding-bottom: 24px;
-  text-shadow: 0 0 6px rgba(0, 242, 234, 0.6);
-  border-bottom: solid 1px #00c8be;
+  white-space: nowrap;
 }
 
-.sub-page button {
-  align-self: flex-start;
-  margin-bottom: 16px;
-  background: #facc15;
-  color: #111;
-  border: none;
-  padding: 10px 16px;
-  border-radius: 6px;
-  font-weight: bold;
-  cursor: pointer;
-  transition: background 0.2s ease;
+.recent-followers ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
-.sub-page button:hover {
-  background: #eab308;
+.recent-followers ul li {
+  background: #2d3d6b;
+  padding: 3px 10px;
+  border-radius: 20px;
+  font-size: 13px;
+  color: #93c5fd;
 }
 
 .collapsible {
@@ -423,6 +379,57 @@ padding: 4px;
 
 .collapsible:hover {
   background: #444;
+}
+
+/* ---- Event log ---- */
+
+.events {
+  flex: 1;
+  overflow: hidden;
+}
+
+.events i {
+  background: #dddb58;
+  color: #000;
+  padding: 4px;
+  border-radius: 4px;
+  margin-right: 8px;
+}
+
+.event {
+  padding: 24px;
+  border-radius: 8px;
+  margin-bottom: 10px;
+  font-size: 16px;
+  line-height: 1.4;
+}
+
+.event.chat   { background: #1a1a1a; border-left: 4px solid #00f2ea; }
+.event.gift   { background: #222;    border-left: 4px solid #7dd3fc; }
+.event.follow { background: #1d2a4d; border-left: 4px solid #3b82f6; }
+.event.like   { background: #2d1d4d; border-left: 4px solid #a855f7; }
+.event.error  { background: #4d1d1d; border-left: 4px solid #ef4444; }
+.event.share  { background: #1a2d1a; border-left: 4px solid #22c55e; }
+.event.member { background: #1a1a1a; border-left: 4px solid #6b7280; }
+.event.info   { background: #2d2a1a; border-left: 4px solid #facc15; }
+
+/* Chat the blocklist kept from being read aloud */
+.event.silenced {
+  opacity: 0.55;
+}
+
+.event-note {
+  margin-left: 8px;
+  font-size: 12px;
+  color: #fab8b8;
+}
+
+/* ---- Settings and About ---- */
+
+.sub-page button {
+  align-self: flex-start;
+  margin-bottom: 16px;
+  padding: 10px 16px;
 }
 
 .settings-section {
@@ -448,7 +455,8 @@ padding: 4px;
   text-transform: capitalize;
 }
 
-.settings-item input {
+.settings-item input,
+.settings-item textarea {
   flex: 1;
   background: #111;
   border: 1px solid #333;
@@ -456,11 +464,18 @@ padding: 4px;
   padding: 8px 10px;
   color: #fff;
   font-size: 14px;
+  font-family: inherit;
   outline: none;
   transition: border 0.2s ease, box-shadow 0.2s ease;
 }
 
-.settings-item input:focus {
+.settings-item textarea {
+  min-height: 90px;
+  resize: vertical;
+}
+
+.settings-item input:focus,
+.settings-item textarea:focus {
   border: 1px solid #00f2ea;
   box-shadow: 0 0 6px rgba(0, 242, 234, 0.5);
 }
@@ -505,6 +520,8 @@ padding: 4px;
 .donate-btn:hover {
   background: #00c8be;
 }
+
+/* ---- Session summary ---- */
 
 .modal-overlay {
   position: fixed;
@@ -556,30 +573,14 @@ padding: 4px;
   font-size: 16px;
 }
 
-.disconnect-btn {
-  background: #dc2626;
-  color: #fff;
-}
-
-.disconnect-btn:hover {
-  background: #b91c1c;
-}
-
 @media (max-width: 500px) {
   .username-input input {
     width: calc(100% - 22px);
-    /* border-radius: 6px;
-    border-bottom-left-radius: 0;
-    border-bottom-right-radius: 0; */
     padding: 10px;
   }
 
   .username-input button {
-    /* border-radius: 6px;
-    border-top-left-radius: 0;
-    border-top-right-radius: 0; */
     width: 100%;
-    /* border: solid 1px #facc15; */
   }
 
   .settings-item {

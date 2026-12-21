@@ -1,47 +1,27 @@
 NovaNova – Launch & Usage Notes
 
-🔹 FIRST-TIME SETUP — API Keys & Credentials
+🔹 FIRST-TIME SETUP — TikTok credentials (.env file)
 
 ─────────────────────────────────────────────────────────────
-STEP 1 — Get a YouTube Data API Key (free)
+STEP 1 — Create a .env file
 ─────────────────────────────────────────────────────────────
-NovaNova connects to YouTube Live Chat using the YouTube Data API v3.
-You need a free API key from Google Cloud to use it.
+NovaNova reads two optional settings from a file named .env:
 
-1. Go to https://console.cloud.google.com/
-2. Sign in with your Google account.
-3. Click "Select a project" at the top → then "New Project" → give it any name
-   (e.g. "NovaNova") → click Create.
-4. In the left menu go to: APIs & Services → Library.
-5. Search for "YouTube Data API v3" → click it → click Enable.
-6. In the left menu go to: APIs & Services → Credentials.
-7. Click "+ Create Credentials" at the top → choose "API key".
-8. Your API key will be displayed — copy it and keep it safe.
-   (Optional: click "Restrict key" → under API restrictions choose
-   "YouTube Data API v3" to limit its use to this app only.)
+TIKTOK_COOKIES="sessionid=...; tt-target-idc=..."
+EULER_API_KEY=your-key-here
 
-Note: The free YouTube Data API v3 quota is ~10,000 units/day,
-which is more than enough for a typical stream session.
+- TIKTOK_COOKIES: copy the sessionid and tt-target-idc cookies from a
+  browser where you are logged in to tiktok.com.
+- EULER_API_KEY: an API key from eulerstream.com (the signing service
+  the TikTok connector uses).
+
+Where to put the file:
+- Running from the project (npm start): in the project folder.
+- Installed app: in %APPDATA%\NovaNova (paste that into Explorer).
+Never commit or share this file — it is your TikTok login.
 
 ─────────────────────────────────────────────────────────────
-STEP 2 — Find your YouTube Channel ID
-─────────────────────────────────────────────────────────────
-1. Go to https://studio.youtube.com
-2. In the left sidebar click Settings → Channel → Advanced settings.
-3. Copy the "Channel ID" value (starts with "UC...").
-
-─────────────────────────────────────────────────────────────
-STEP 3 — Enter your credentials in NovaNova
-─────────────────────────────────────────────────────────────
-1. Open NovaNova (npm start).
-2. Go to the Settings page inside the app.
-3. Paste your YouTube API Key into the "YouTube API Key" field.
-4. Paste your Channel ID into the "Channel ID" field.
-5. Click Save.
-Your key is stored locally on your machine only — never sent anywhere else.
-
-─────────────────────────────────────────────────────────────
-STEP 4 — Install dependencies & run (first time only)
+STEP 2 — Install dependencies & run (first time only)
 ─────────────────────────────────────────────────────────────
 1. Install Node.js if you haven't: https://nodejs.org  (LTS version)
 2. Open a terminal in the project folder.
@@ -54,13 +34,12 @@ The Electron window will open once the frontend is ready.
 🔹 Development Commands
 
 Start the full app (recommended)
-Runs signServer + Vite (frontend) + Electron together.
+Runs Vite (frontend) + Electron together.
 npm start
-(npm run dev is identical — both work the same way)
 
 Opens the Electron window with your React UI.
 
-Connects to TikTok (main.js runs).
+Connects to TikTok (main.cjs runs).
 
 Plays sounds & TTS when events happen.
 
@@ -86,7 +65,7 @@ Mainly used for debugging.
 
 🔹 Typical Workflow
 
-Edit code in React (App.jsx) or backend (main.js).
+Edit code in React (App.jsx) or backend (main.cjs).
 
 Run: npm start
 
@@ -104,13 +83,13 @@ Test buttons in the UI to confirm sound & TTS.
 
 🔹 Where things run
 
-Electron / main.js → Connects to TikTok, plays sounds, runs TTS.
+Electron / main.cjs → Connects to TikTok, plays sounds, runs TTS.
 
 Vite / React frontend → Displays UI (status bar, logs, test buttons).
 
 Sounds → Must be in sounds/ folder at project root, e.g.:
 project-root/
-main.js
+main.cjs
 preload.js
 sounds/
 small-gift.mp3
@@ -153,6 +132,17 @@ Use the Settings page to double-check or update file paths.
 
 Plays sounds & TTS for TikTok events (likes, gifts, follows, shares, chat).
 
+Thanks gifters out loud ("Thank you Sam for 5 Roses!"). Gift sounds go by
+value: big gift = 1,000+ diamonds, multi gift = 100+ diamonds or a 10+ combo,
+small gift = everything else.
+
+Auto-reconnect: a dropped connection retries (5s, 10s, 20s, then every 30s)
+for up to 10 minutes. You can press Connect before going live. Stops on its
+own when the LIVE ends; press Stop to cancel retrying.
+
+Blocklist (Settings): blocked words and users are never read aloud. They
+still show in the event log, dimmed, marked "not read aloud".
+
 Test controls for simulating events (accordion opens by default).
 
 Switch between male (David) & female (Zira) voice.
@@ -162,6 +152,8 @@ Toggle mute/unmute.
 Settings page:
 
 Change sound file paths.
+
+Blocked words and users for speech.
 
 Instructions for where to put sound files.
 
@@ -270,15 +262,17 @@ If the build fails with a symlink error:
 Current build files config (package.json):
 "files": [
   "dist/**/*",
-  "main.js",
+  "main.cjs",
+  "helpers.cjs",
   "preload.js",
-  ".env",
   "sounds/**/*",
+  "!sounds/extras/**",
   "package.json"
 ]
 
-Note: .env is bundled so the packaged app can load your API key and
-TikTok cookies at runtime without needing a terminal.
+Note: .env is NOT bundled (it holds your TikTok login). The packaged app
+reads it from %APPDATA%\NovaNova\.env instead. Spare sounds in
+sounds/extras are left out of the build too.
 
 🔹 Everyday Rebuild Workflow (after making code changes)
 
@@ -297,7 +291,7 @@ Update package.json build config:
 "directories": { "output": "release" },
 "files": [
 "dist//*",
-"main.js",
+"main.cjs",
 "preload.js",
 "sounds//*",
 "package.json"
@@ -350,9 +344,7 @@ If npm start fails with “running scripts is disabled on this system” (PowerS
 → Double-click start.bat instead — bypasses PowerShell entirely.
 → Or fix permanently in PowerShell (run as Admin): Set-ExecutionPolicy RemoteSigned -Scope CurrentUser
 
-If npm run dev or npm start fails with “concurrently not recognized” → install it: npm install --save-dev concurrently wait-on
-
-If you see “Failed to resolve import 'react-router-dom'” → install it: npm install react-router-dom
+If npm start fails with “concurrently not recognized” → install it: npm install --save-dev concurrently wait-on
 
 If you see “Failed to resolve import '@fortawesome/fontawesome-free/css/all.min.css'” → install it: npm install @fortawesome/fontawesome-free
 
@@ -376,10 +368,9 @@ cd novanova
 
 Install all dependencies:
 npm install
-npm install react-router-dom @fortawesome/fontawesome-free concurrently wait-on
 
 Run the app:
-npm run dev (UI only) or npm start (full app).
+npm run vite (UI only) or npm start (full app).
 
 If it works, you can later clean up the old folder in Safe Mode.
 
@@ -394,7 +385,7 @@ This app has two separate "worlds" running at the same time:
 
   1. MAIN PROCESS (Node.js / Electron) — runs on your machine.
      Has full access to the OS: files, processes, network sockets.
-     File: main.js
+     File: main.cjs
 
   2. RENDERER PROCESS (Chromium / React) — runs like a web page.
      Has no OS access by default. This is the UI the user sees.
@@ -409,7 +400,7 @@ Think of it like a bank teller window — the glass is the bridge.
 
 
 ─────────────────────────────────────────────────────────────
-FILE: main.js  (Electron main process — the backend)
+FILE: main.cjs  (Electron main process — the backend)
 ─────────────────────────────────────────────────────────────
 This is the first file Electron runs. It:
   - Creates the app window (BrowserWindow)
@@ -420,7 +411,7 @@ This is the first file Electron runs. It:
   - Reads sound files from disk and sends them to the renderer
   - Handles IPC messages sent from the renderer (connect, disconnect, mute, etc.)
 
-Key concepts in main.js:
+Key concepts in main.cjs:
   ipcMain.on("channel-name", handler)   → listen for a one-way message from renderer
   ipcMain.handle("channel-name", handler) → listen for a two-way request (renderer awaits a response)
   win.webContents.send("channel-name", data) → push data TO the renderer unprompted
@@ -448,7 +439,7 @@ Every function you want React to call must be listed here.
   ipcRenderer.invoke("channel")      → async request to main (returns a Promise)
   ipcRenderer.on("channel", handler) → listen for messages pushed FROM main
 
-Rule: If you add a new IPC channel in main.js, you must also
+Rule: If you add a new IPC channel in main.cjs, you must also
 expose it here before React can use it.
 
 
@@ -483,11 +474,12 @@ Do not add styles or logic here — keep those in React/CSS files.
 ─────────────────────────────────────────────────────────────
 FILE: src/App.jsx  (The entire React UI)
 ─────────────────────────────────────────────────────────────
-This is the main UI file. It uses React Router to split the app
-into multiple pages rendered inside a single window.
+This is the main UI file. A simple `page` state switches between
+Home, About and Settings. Home stays mounted (just hidden) so a live
+session keeps its log and counts while another page is open.
 
 Structure:
-  RootApp          → sets up the Router, holds shared state (soundConfig)
+  App              → holds the current page and shared state (soundConfig)
   ├── Home         → main live view (events, controls, counters)
   ├── About        → info page + donate link
   └── Settings     → sound file path configuration
@@ -501,8 +493,8 @@ Key React patterns used:
   localStorage.getItem/setItem    → persists data across sessions (username, sound paths)
 
 How the renderer talks to Electron:
-  window.electronAPI.connectTiktok(username)    → triggers connection in main.js
-  window.electronAPI.speak(text)                → triggers TTS in main.js
+  window.electronAPI.connectTiktok(username)    → triggers connection in main.cjs
+  window.electronAPI.speak(text)                → triggers TTS in main.cjs
   window.electronAPI.readSound(filePath)        → reads a file; returns raw bytes
   window.electronAPI.onTiktokEvent(callback)    → fires when main pushes a TikTok event
 
@@ -553,11 +545,11 @@ FILE: package.json  (Project manifest)
 ─────────────────────────────────────────────────────────────
 Defines the project name, version, scripts, and dependencies.
 
-  "main": "main.js"       → tells Electron which file to run first
+  "main": "main.cjs"       → tells Electron which file to run first
   "type": "module"        → enables ES module syntax (import/export) in .js files
 
 Scripts:
-  npm start / npm run dev → runs Vite + Electron together via concurrently
+  npm start               → runs Vite + Electron together via concurrently
   npm run build           → Vite builds the React app into dist/
   npm run dist            → build + package into a Windows .exe via electron-builder
 
@@ -571,7 +563,7 @@ Dependencies vs devDependencies:
 FILE: .env  (Environment variables — never commit this)
 ─────────────────────────────────────────────────────────────
 Stores secrets: API keys, session tokens.
-Loaded in main.js with: dotenv.config()
+Loaded in main.cjs with: dotenv.config()
 Accessed with: process.env.YOUR_KEY_NAME
 
 Rules:
@@ -597,12 +589,12 @@ Format:
    npm install --save-dev electron concurrently wait-on
 
 3. Update package.json
-   - Add "main": "main.js"
+   - Add "main": "main.cjs"
    - Add "type": "module"
    - Add scripts:
        "start": "concurrently -k \"vite\" \"npx wait-on http://localhost:5173 && electron .\""
 
-4. Create main.js
+4. Create main.cjs
    - Import app, BrowserWindow from electron
    - In dev: win.loadURL("http://localhost:5173")
    - In prod: win.loadFile(path.join(__dirname, "dist", "index.html"))
@@ -623,4 +615,4 @@ Format:
 8. Add .env + .gitignore before first git commit
 
 That's the full pattern. Every feature follows the same flow:
-  React calls electronAPI → preload sends IPC → main.js handles it → main.js sends result back
+  React calls electronAPI → preload sends IPC → main.cjs handles it → main.cjs sends result back
